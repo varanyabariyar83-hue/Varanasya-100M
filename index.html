@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Varanasya-100M (experimental)</title>
+<meta name="description" content="An experimental small language model trained from scratch on open Hindi and English text. It continues the text you type.">
+<style>
+  :root { --ink:#1d1b16; --muted:#6b665a; --line:#e6e0d2; --bg:#fbf8f1; --card:#fff; --accent:#c8641b; --accent-d:#a24f12; --warn-bg:#fff6dc; --warn-line:#e0b84a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans","Noto Sans Devanagari",sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 22px 16px 40px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 14px; }
+  .banner { background:var(--warn-bg); border:1px solid var(--warn-line); border-radius:12px; padding:12px 14px; font-size:.95rem; }
+  .banner .hi { display:block; margin-top:6px; }
+  .chat { background:var(--card); border:1px solid var(--line); border-radius:12px; margin:16px 0 10px; padding:12px; min-height:220px; max-height:52vh; overflow:auto; }
+  .empty { color:var(--muted); text-align:center; padding:50px 10px; }
+  .msg { margin:0 0 12px; padding:10px 12px; border-radius:10px; background:#faf6ec; white-space:pre-wrap; word-wrap:break-word; }
+  .msg .start { font-weight:650; }
+  .msg .gen { color:var(--ink); }
+  .msg.err { background:#fdeceb; color:#7a1d17; }
+  .row { display:flex; gap:8px; }
+  input[type=text] { flex:1; font:inherit; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; min-width:0; }
+  input[type=text]:focus { outline:2px solid #f0c9a6; border-color:var(--accent); }
+  button { font:inherit; border:0; border-radius:10px; padding:11px 16px; cursor:pointer; background:var(--accent); color:#fff; font-weight:600; }
+  button:hover { background:var(--accent-d); }
+  button.ghost { background:#efe8d8; color:var(--ink); font-weight:500; }
+  button:disabled { opacity:.55; cursor:not-allowed; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0 2px; }
+  .chip { background:#fff; border:1px solid var(--line); color:var(--ink); font-weight:500; padding:6px 11px; border-radius:999px; font-size:.9rem; }
+  .chip:hover { background:#f6eee0; }
+  details { margin-top:14px; color:var(--muted); }
+  details label { display:flex; align-items:center; gap:10px; margin:8px 0; font-size:.92rem; }
+  details input[type=range] { flex:1; }
+  footer { margin-top:22px; font-size:.82rem; color:var(--muted); }
+  .status { min-height:1.4em; font-size:.9rem; color:var(--muted); margin:6px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Varanasya-100M <span style="font-weight:400;color:var(--muted)">(experimental)</span></h1>
+  <p class="sub">Our own small language model, trained from scratch on open Hindi and English text.</p>
+
+  <div class="banner" role="note">
+    <strong>This is an experiment, not an assistant.</strong> The model continues the text you type. It does not answer questions correctly, does not know facts, and does not remember earlier messages. What it writes can be wrong, strange or repetitive.
+    <span class="hi">यह एक प्रायोगिक मॉडल है। यह आपके लिखे वाक्य को आगे बढ़ाता है, सवालों के सही जवाब नहीं देता। इसका लिखा गलत या अजीब हो सकता है।</span>
+  </div>
+
+  <div id="chat" class="chat" aria-live="polite"><div class="empty" id="empty">Type the start of a sentence in Hindi or English, or tap an example.</div></div>
+  <div class="status" id="status"></div>
+
+  <form id="form" class="row" autocomplete="off">
+    <input type="text" id="box" maxlength="600" placeholder="Start a sentence…" aria-label="Start of a sentence">
+    <button type="submit" id="go">Continue</button>
+    <button type="button" class="ghost" id="stop" hidden>Stop</button>
+  </form>
+  <div class="chips" id="chips"></div>
+
+  <details>
+    <summary>Settings</summary>
+    <label>Length <input type="range" id="len" min="10" max="120" step="5" value="60"><span id="lenv">60</span></label>
+    <label>Randomness <input type="range" id="temp" min="0.1" max="1.5" step="0.05" value="0.8"><span id="tempv">0.8</span></label>
+    <label>Repetition penalty <input type="range" id="rep" min="1" max="1.5" step="0.01" value="1.15"><span id="repv">1.15</span></label>
+  </details>
+
+  <footer>Trained on open data: Wikipedia (CC BY-SA 4.0) and FineWeb / FineWeb-2 (ODC-By 1.0). Built by Varanasya AI, Greater Noida. Nothing you type is saved on this page. Do not rely on anything it writes.</footer>
+</div>
+
+<script>
+(function () {
+  var chat = document.getElementById("chat"), empty = document.getElementById("empty"), box = document.getElementById("box");
+  var go = document.getElementById("go"), stop = document.getElementById("stop"), status = document.getElementById("status");
+  var ctrl = null, busy = false;
+
+  var EXAMPLES = ["भारत की राजधानी", "आज के समय में शिक्षा", "The city of Delhi", "In recent years, the number of"];
+  var chips = document.getElementById("chips");
+  EXAMPLES.forEach(function (t) {
+    var b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = t;
+    b.addEventListener("click", function () { box.value = t; run(); });
+    chips.appendChild(b);
+  });
+
+  [["len", "lenv"], ["temp", "tempv"], ["rep", "repv"]].forEach(function (p) {
+    var r = document.getElementById(p[0]), o = document.getElementById(p[1]);
+    r.addEventListener("input", function () { o.textContent = r.value; });
+  });
+
+  function addMsg(cls) {
+    if (empty) { empty.remove(); empty = null; }
+    var d = document.createElement("div"); d.className = "msg" + (cls ? " " + cls : ""); chat.appendChild(d); return d;
+  }
+  function scroll() { chat.scrollTop = chat.scrollHeight; }
+  function setBusy(b) { busy = b; go.disabled = b; stop.hidden = !b; box.disabled = b; if (!b) box.focus(); }
+
+  var ERRORS = {
+    warming_up: "The model server is waking up. Please try again in about a minute.",
+    busy: "Someone else is using it right now. Please try again in a few seconds.",
+    rate_limited: "Too many tries in a short time. Please wait a minute.",
+    backend_unreachable: "The model server could not be reached. Please try again later.",
+    backend_error: "Something went wrong on the server. Please try again.",
+    empty: "Please type something first.",
+    not_configured: "This page is not fully set up yet."
+  };
+
+  function run() {
+    if (busy) return;
+    var text = box.value.trim();
+    if (!text) { status.textContent = ERRORS.empty; return; }
+    status.textContent = "Writing…";
+    var m = addMsg(), s = document.createElement("span"), g = document.createElement("span");
+    s.className = "start"; s.textContent = text; g.className = "gen"; m.appendChild(s); m.appendChild(g); scroll();
+    box.value = ""; setBusy(true); ctrl = new AbortController();
+
+    fetch("/api/continue", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal,
+      body: JSON.stringify({
+        text: text,
+        max_new: Number(document.getElementById("len").value),
+        temperature: Number(document.getElementById("temp").value),
+        rep_penalty: Number(document.getElementById("rep").value)
+      })
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (j) {
+          throw new Error(ERRORS[j.error] || ERRORS.backend_error);
+        });
+      }
+      var reader = res.body.getReader(), dec = new TextDecoder(), buf = "";
+      function pump() {
+        return reader.read().then(function (r) {
+          if (r.done) return;
+          buf += dec.decode(r.value, { stream: true });
+          var lines = buf.split("\n"); buf = lines.pop();
+          lines.forEach(function (ln) {
+            if (!ln.trim()) return;
+            try { var j = JSON.parse(ln); if (typeof j.t === "string") { g.textContent = j.t; scroll(); } } catch (e) {}
+          });
+          return pump();
+        });
+      }
+      return pump();
+    }).then(function () {
+      status.textContent = "";
+    }).catch(function (e) {
+      if (e && e.name === "AbortError") { status.textContent = "Stopped."; return; }
+      if (!g.textContent) m.remove();
+      var em = addMsg("err"); em.textContent = (e && e.message) || ERRORS.backend_error; scroll();
+      status.textContent = "";
+    }).then(function () { setBusy(false); ctrl = null; });
+  }
+
+  document.getElementById("form").addEventListener("submit", function (e) { e.preventDefault(); run(); });
+  stop.addEventListener("click", function () { if (ctrl) ctrl.abort(); });
+})();
+</script>
+</body>
+</html>
